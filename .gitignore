@@ -1,0 +1,32 @@
+# Secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.so
+venv/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# User data (screenshots, insights, etc.)
+data/screenshots/*
+data/insights/*
+data/daily_summaries/*
+!data/screenshots/.gitkeep
+!data/insights/.gitkeep
+!data/daily_summaries/.gitkeep

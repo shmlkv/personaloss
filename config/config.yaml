@@ -1,0 +1,26 @@
+# PersonalOS Coach Configuration
+# Copy this file and customize paths for your system
+
+paths:
+  # Path to your Obsidian daily notes folder
+  obsidian_daily: "~/Documents/Obsidian/Daily"
+  # Data directories (relative to project root)
+  insights: "./data/insights"
+  screenshots: "./data/screenshots"
+  daily_summaries: "./data/daily_summaries"
+
+urls:
+  # ActivityWatch local URL (adjust hostname if needed)
+  activitywatch: "http://localhost:5600/#/activity/YOUR_HOSTNAME/view/"
+  # Grafana dashboard URL (if using health tracking)
+  grafana: "http://localhost:3000/d/YOUR_DASHBOARD_ID/dashboard"
+
+# Telegram settings (uses env vars from .env)
+telegram:
+  bot_token: "${TELEGRAM_BOT_TOKEN}"
+  chat_id: "${TELEGRAM_CHAT_ID}"
+
+# Grafana settings (optional, for health data)
+grafana:
+  user: "${GRAFANA_USER:-admin}"
+  password: "${GRAFANA_PASSWORD}"
