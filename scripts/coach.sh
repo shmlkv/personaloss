@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Use full path to claude (alias doesn't work in cron)
-CLAUDE="/Users/sh/.claude/local/claude"
+CLAUDE="claude"
 TODAY=$(date +%Y-%m-%d)
 # Analyze today (ActivityWatch shows today's data)
 ANALYSIS_DATE=$TODAY

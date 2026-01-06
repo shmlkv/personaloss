@@ -102,17 +102,18 @@
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### MCP инструменты (16 штук)
+### MCP инструменты (20 штук)
 
 | Категория | Инструменты |
 |-----------|-------------|
 | **Контекст** | `read_context`, `get_active_experiments` |
-| **TickTick** | `get_tasks`, `get_overdue_tasks` |
+| **TickTick** | `get_tasks`, `get_overdue_tasks`, `get_completed_tasks`, `create_task` |
 | **ActivityWatch** | `get_today_activity`, `get_activity_for_date` |
-| **Grafana** | `get_health_metrics`, `get_sleep_data` |
+| **Grafana** | `get_health_metrics`, `get_sleep_data`, `start_grafana` |
 | **Obsidian (чтение)** | `read_today_note`, `read_note`, `get_recent_notes` |
-| **Obsidian (запись)** | `append_to_today_note`, `append_to_note`, `update_note_frontmatter` |
-| **Саммари** | `get_today_summary`, `get_summary` |
+| **Obsidian (запись)** | `append_to_today_note`, `append_to_note`, `update_note_frontmatter`, `save_insight` |
+| **Саммари** | `get_today_summary`, `get_summary`, `generate_daily_summary`, `save_daily_summary` |
+| **Twitter** | `post_tweet`, `reply_to_tweet`, `get_my_tweets`, `delete_tweet` |
 
 ### Команды в Telegram
 
@@ -355,12 +356,15 @@ crontab -e
 
 ```
 personalos/
-├── coach-daemon.sh           # 🆕 Запуск интерактивного чата
+├── coach-daemon.sh           # Запуск интерактивного чата
+├── twitter-daemon.sh         # 🆕 Запуск Twitter auto-post daemon
 ├── scripts/
 │   ├── coach.sh              # Daily review (cron 22:00)
-│   ├── coach_daemon.py       # 🆕 Telegram polling + Claude MCP
+│   ├── coach_daemon.py       # Telegram polling + Claude MCP
+│   ├── twitter_daemon.py     # 🆕 Twitter auto-post (каждые 3ч)
+│   ├── twitter.py            # 🆕 Twitter API v2 клиент
 │   ├── mcp/
-│   │   └── personalos_mcp.py # 🆕 MCP сервер (16 инструментов)
+│   │   └── personalos_mcp.py # MCP сервер (20 инструментов)
 │   ├── capture.py            # Скриншоты ActivityWatch + Grafana
 │   ├── ticktick.py           # TickTick задачи
 │   ├── analyze.py            # Deep analysis + context
@@ -368,7 +372,7 @@ personalos/
 │   └── context.py            # Функции работы с памятью
 │
 ├── prompts/
-│   ├── coach-system.md       # 🆕 Системный промпт для daemon
+│   ├── coach-system.md       # Системный промпт для daemon
 │   ├── daily-review.md       # Промпт для summary
 │   ├── deep-insights.md      # Промпт для анализа
 │   └── weekly-review.md      # Промпт для недельного обзора
@@ -376,7 +380,9 @@ personalos/
 ├── data/
 │   ├── daily_summaries/      # Факты (Step 1)
 │   ├── insights/             # Инсайты (Step 2)
-│   └── screenshots/          # Скриншоты дашбордов
+│   ├── screenshots/          # Скриншоты дашбордов
+│   ├── tweets_posted.json    # 🆕 История опубликованных твитов
+│   └── pending_tweet.json    # 🆕 Последний твит (для удаления)
 │
 ├── config/
 │   └── config.yaml           # Конфигурация
@@ -650,6 +656,146 @@ stateDiagram-v2
     SaveToObsidian --> [*]
 ```
 
+## Twitter Auto-Post Daemon
+
+Автономный Twitter-агент, который анализирует персональные данные и публикует деперсонализированные "мудрые" твиты каждые 3 часа.
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                  TWITTER AUTO-POST DAEMON                        │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────┐       │
+│  │                   DATA SOURCES                        │       │
+│  ├──────────────────────────────────────────────────────┤       │
+│  │  context.md    │ Паттерны, эксперименты, история     │       │
+│  │  insights/     │ Недавние инсайты (7 дней)           │       │
+│  │  activity      │ Сегодняшняя активность              │       │
+│  │  notes         │ Obsidian заметки                    │       │
+│  └──────────────────────────────────────────────────────┘       │
+│                              │                                   │
+│                              ▼                                   │
+│  ┌──────────────────────────────────────────────────────┐       │
+│  │                   CLAUDE ANALYSIS                     │       │
+│  ├──────────────────────────────────────────────────────┤       │
+│  │  1. Analyze patterns and insights                     │       │
+│  │  2. Extract universal wisdom                          │       │
+│  │  3. Depersonalize completely                          │       │
+│  │  4. Decide: post or skip?                             │       │
+│  └──────────────────────────────────────────────────────┘       │
+│                              │                                   │
+│                    ┌─────────┴─────────┐                        │
+│                    ▼                   ▼                        │
+│             [Worth posting]     [Skip cycle]                    │
+│                    │                                            │
+│                    ▼                                            │
+│  ┌──────────────────────────────────────────────────────┐       │
+│  │                   VALIDATION                          │       │
+│  ├──────────────────────────────────────────────────────┤       │
+│  │  ✗ Numbers/metrics (hours, %, counts)                 │       │
+│  │  ✗ App names, services                                │       │
+│  │  ✗ Dates, times, days of week                         │       │
+│  │  ✗ Data source hints ("tracked", "measured")          │       │
+│  │  ✓ Abstract observations only                         │       │
+│  └──────────────────────────────────────────────────────┘       │
+│                              │                                   │
+│                              ▼                                   │
+│  ┌──────────────────────────────────────────────────────┐       │
+│  │                   POST TO TWITTER                     │       │
+│  │                   (Twitter API v2)                    │       │
+│  └──────────────────────────────────────────────────────┘       │
+│                              │                                   │
+│                              ▼                                   │
+│  ┌──────────────────────────────────────────────────────┐       │
+│  │                TELEGRAM NOTIFICATION                  │       │
+│  ├──────────────────────────────────────────────────────┤       │
+│  │  📝 Новый твит опубликован                           │       │
+│  │                                                       │       │
+│  │  "The best insights come when..."                    │       │
+│  │                                                       │       │
+│  │  💡 Причина: Pattern about focus noticed             │       │
+│  │  🔗 twitter.com/...                                  │       │
+│  │                                                       │       │
+│  │  [🗑 Удалить твит]  ← inline button                  │       │
+│  └──────────────────────────────────────────────────────┘       │
+│                                                                  │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Запуск Twitter Daemon
+
+```bash
+# Запуск daemon (каждые 3 часа)
+./twitter-daemon.sh
+
+# Один цикл сразу
+python3 scripts/twitter_daemon.py --now
+
+# Тестовый режим (без публикации)
+python3 scripts/twitter_daemon.py --test
+```
+
+### Depersonalization Rules (Paranoid Mode)
+
+**ЗАПРЕЩЕНО:**
+- Любые числа и метрики (часы сна, минуты, проценты)
+- Названия приложений, сервисов, сайтов
+- Дни недели, даты, время суток
+- Проекты, задачи, цели
+- Намёки на источник данных ("tracked", "measured", "data shows")
+- Личные обстоятельства
+
+**РАЗРЕШЕНО:**
+- Абстрактные наблюдения о жизни и работе
+- Универсальная мудрость применимая к любому
+- Философские размышления
+- Наблюдения о природе человека
+- Инсайты о продуктивности и балансе (без конкретики)
+
+### Twitter MCP Tools
+
+| Инструмент | Описание |
+|------------|----------|
+| `post_tweet` | Опубликовать твит |
+| `reply_to_tweet` | Ответить на твит |
+| `get_my_tweets` | Получить свои твиты |
+| `delete_tweet` | Удалить твит |
+
+### Архитектура Twitter интеграции
+
+```mermaid
+sequenceDiagram
+    participant D as Twitter Daemon
+    participant MCP as MCP Tools
+    participant C as Claude
+    participant TW as Twitter API
+    participant TG as Telegram
+
+    loop Every 3 hours
+        D->>MCP: Collect data
+        MCP-->>D: context, activity, insights
+        D->>C: Analyze + Generate tweet
+        C-->>D: {should_post, tweet, reason}
+
+        alt should_post = true
+            D->>D: Validate (no PII)
+            D->>TW: POST /tweets
+            TW-->>D: tweet_id, url
+            D->>TG: Notify + delete button
+
+            loop Poll for delete
+                TG-->>D: callback_query
+                alt delete pressed
+                    D->>TW: DELETE /tweets/{id}
+                    D->>TG: "Твит удалён"
+                end
+            end
+        else should_post = false
+            D->>D: Skip cycle, log reason
+        end
+    end
+```
+
 ## Roadmap
 
 - [x] Память между сессиями (context.md)
@@ -659,6 +805,9 @@ stateDiagram-v2
 - [x] **Интерактивный Coach Daemon** (чат в Telegram с MCP)
 - [x] **MCP-инструменты** (16 штук: чтение + запись)
 - [x] **Запись в Obsidian** через чат
+- [x] **Twitter Auto-Post Daemon** (деперсонализированные твиты)
+- [x] **Twitter MCP-инструменты** (post, reply, delete)
+- [ ] Twitter Reply Agent (автоответы на mentions)
 - [ ] Утренний брифинг (план дня на основе календаря)
 - [ ] Proactive alerts (предупреждения при аномалиях)
 - [ ] Wakatime интеграция (coding time)

@@ -156,6 +156,135 @@ def get_overdue_tasks() -> str:
         return f"Error: {e}"
 
 
+@mcp.tool()
+def get_completed_tasks(days: int = 1) -> str:
+    """Get tasks completed in the last N days. Great for reviewing accomplishments.
+
+    Note: TickTick API removes completed tasks (status=2) immediately, but keeps
+    completedTime on recurring tasks. This function finds tasks with recent completedTime.
+    """
+    if not TICKTICK_API_KEY:
+        return "TickTick API key not configured"
+
+    try:
+        with httpx.Client() as client:
+            projects_resp = client.get(
+                f"{TICKTICK_API_BASE}/project",
+                headers=_ticktick_headers()
+            )
+            projects = projects_resp.json()
+
+            completed_tasks = []
+            cutoff = datetime.now() - timedelta(days=days)
+
+            for project in projects:
+                data_resp = client.get(
+                    f"{TICKTICK_API_BASE}/project/{project['id']}/data",
+                    headers=_ticktick_headers()
+                )
+                project_data = data_resp.json()
+
+                for task in project_data.get("tasks", []):
+                    completed_time = task.get("completedTime")
+                    if completed_time:
+                        try:
+                            # Handle both +0000 and Z formats
+                            ct_str = completed_time.replace("Z", "+00:00").replace("+0000", "+00:00")
+                            completed_dt = datetime.fromisoformat(ct_str).replace(tzinfo=None)
+
+                            if completed_dt >= cutoff:
+                                completed_tasks.append({
+                                    "title": task.get("title"),
+                                    "project": project.get("name"),
+                                    "completedTime": completed_time,
+                                    "priority": task.get("priority", 0),
+                                })
+                        except (ValueError, TypeError):
+                            pass
+
+            # Sort by completion time (newest first)
+            completed_tasks.sort(
+                key=lambda t: t.get("completedTime", ""),
+                reverse=True
+            )
+
+            if not completed_tasks:
+                return f"Нет выполненных задач за последние {days} дн."
+
+            # Format output
+            result = f"✅ Выполнено за {days} дн.: {len(completed_tasks)} задач\n\n"
+            for task in completed_tasks:
+                priority_mark = "🔴" if task["priority"] >= 5 else "🟡" if task["priority"] >= 3 else ""
+                try:
+                    ct_str = task["completedTime"].replace("Z", "+00:00").replace("+0000", "+00:00")
+                    completed_dt = datetime.fromisoformat(ct_str)
+                    time_str = completed_dt.strftime("%d.%m %H:%M")
+                except:
+                    time_str = ""
+                result += f"- {priority_mark}{task['title']} [{task['project']}] {time_str}\n"
+
+            return result
+    except Exception as e:
+        return f"Error fetching completed tasks: {e}"
+
+
+@mcp.tool()
+def create_task(title: str, project: str = "Inbox", due_date: str = "", priority: int = 0) -> str:
+    """Create a new task in TickTick.
+
+    Args:
+        title: Task title (required)
+        project: Project/list name (default: Inbox)
+        due_date: Due date in YYYY-MM-DD format (optional)
+        priority: 0=none, 1=low, 3=medium, 5=high (default: 0)
+    """
+    if not TICKTICK_API_KEY:
+        return "TickTick API key not configured"
+
+    try:
+        with httpx.Client() as client:
+            # Build task data
+            task_data = {
+                "title": title,
+                "priority": priority,
+            }
+
+            # If project is not Inbox, find project ID
+            if project.lower() != "inbox":
+                projects_resp = client.get(
+                    f"{TICKTICK_API_BASE}/project",
+                    headers=_ticktick_headers()
+                )
+                projects = projects_resp.json()
+
+                for p in projects:
+                    # Match by name (ignore emoji prefix)
+                    p_name = p.get("name", "").lower()
+                    if project.lower() in p_name or p_name.endswith(project.lower()):
+                        task_data["projectId"] = p["id"]
+                        break
+
+            if due_date:
+                # Convert YYYY-MM-DD to ISO format
+                task_data["dueDate"] = f"{due_date}T00:00:00.000+0000"
+
+            # Create task
+            resp = client.post(
+                f"{TICKTICK_API_BASE}/task",
+                headers=_ticktick_headers(),
+                json=task_data
+            )
+
+            if resp.status_code in (200, 201):
+                result = resp.json()
+                return f"✅ Задача создана: {result.get('title', title)}"
+            else:
+                return f"Ошибка создания задачи: {resp.status_code} - {resp.text}"
+
+    except Exception as e:
+        return f"Error creating task: {e}"
+
+
 # ============== ActivityWatch Tools ==============
 
 AW_BASE = "http://localhost:5600/api/0"
@@ -285,7 +414,7 @@ def get_health_metrics() -> str:
         return f"Grafana error: {e}"
 
 
-GRAFANA_COMPOSE_FILE = "/Users/sh/code/exo/exo/stats/docker-compose-stats.yml"
+GRAFANA_COMPOSE_FILE = "/path/to/stats/docker-compose-stats.yml"
 
 
 @mcp.tool()
@@ -327,7 +456,7 @@ def start_grafana() -> str:
             capture_output=True,
             text=True,
             timeout=120,
-            cwd="/Users/sh/code/exo/exo/stats"  # Run from compose file directory
+            cwd="/path/to/stats"  # Run from compose file directory
         )
 
         if result.returncode != 0:
@@ -577,6 +706,75 @@ def update_note_frontmatter(date: str, mood: str = "", productivity: str = "", s
     return f"Updated {date}.md: {', '.join(updated)}"
 
 
+# ============== Twitter Tools ==============
+
+import sys
+sys.path.insert(0, str(ROOT_DIR / "scripts"))
+from twitter import post_tweet as _post_tweet, reply_to_tweet as _reply_to_tweet, get_my_tweets as _get_my_tweets, delete_tweet as _delete_tweet
+
+
+@mcp.tool()
+def post_tweet(text: str) -> str:
+    """Post a tweet to Twitter. Returns tweet URL on success.
+
+    Args:
+        text: Tweet text (max 280 characters)
+    """
+    result = _post_tweet(text)
+    if result.get("success"):
+        return f"✅ Твит опубликован: {result['url']}"
+    return f"❌ Ошибка: {result.get('error')}"
+
+
+@mcp.tool()
+def reply_to_tweet(text: str, tweet_id: str) -> str:
+    """Reply to an existing tweet.
+
+    Args:
+        text: Reply text (max 280 characters)
+        tweet_id: ID of the tweet to reply to
+    """
+    result = _reply_to_tweet(text, tweet_id)
+    if result.get("success"):
+        return f"✅ Ответ опубликован: {result['url']}"
+    return f"❌ Ошибка: {result.get('error')}"
+
+
+@mcp.tool()
+def get_my_tweets(count: int = 10) -> str:
+    """Get recent tweets from my Twitter account.
+
+    Args:
+        count: Number of tweets to fetch (max 100)
+    """
+    result = _get_my_tweets(count)
+    if not result.get("success"):
+        return f"❌ Ошибка: {result.get('error')}"
+
+    output = [f"@{result['user']} — последние {result['count']} твитов:\n"]
+    for t in result["tweets"]:
+        metrics = t.get("metrics", {})
+        likes = metrics.get("like_count", 0)
+        rts = metrics.get("retweet_count", 0)
+        output.append(f"- {t['text'][:100]}{'...' if len(t['text']) > 100 else ''}")
+        output.append(f"  ❤️ {likes} 🔁 {rts} | {t['url']}\n")
+
+    return "\n".join(output)
+
+
+@mcp.tool()
+def delete_tweet(tweet_id: str) -> str:
+    """Delete a tweet by ID.
+
+    Args:
+        tweet_id: ID of the tweet to delete
+    """
+    result = _delete_tweet(tweet_id)
+    if result.get("success"):
+        return f"✅ Твит удалён: {result['deleted_tweet_id']}"
+    return f"❌ Ошибка: {result.get('error')}"
+
+
 # ============== Daily Summary Tools ==============
 
 SUMMARIES_DIR = ROOT_DIR / "data" / "daily_summaries"
@@ -601,6 +799,94 @@ def get_summary(date: str) -> str:
     if summary_path.exists():
         return summary_path.read_text()
     return f"No summary for {date}"
+
+
+@mcp.tool()
+def generate_daily_summary(date: str = "") -> str:
+    """Generate daily summary by collecting data from all sources.
+
+    Gathers:
+    - ActivityWatch screen time by app
+    - TickTick tasks (completed, overdue, pending)
+    - Obsidian daily note
+    - Health metrics from Grafana (if available)
+
+    Args:
+        date: Date in YYYY-MM-DD format. Defaults to today.
+
+    Returns structured data for analysis. Use this when user asks for daily review.
+    """
+    if not date:
+        date = datetime.now().strftime("%Y-%m-%d")
+
+    sections = [f"# Daily Data for {date}\n"]
+
+    # 1. ActivityWatch
+    sections.append("## Screen Time (ActivityWatch)")
+    try:
+        activity = get_activity_for_date(date) if date != datetime.now().strftime("%Y-%m-%d") else get_today_activity()
+        sections.append(activity)
+    except Exception as e:
+        sections.append(f"Error: {e}")
+
+    # 2. TickTick Tasks (for context)
+    sections.append("\n## Tasks (TickTick)")
+    try:
+        tasks = get_tasks(limit=15)
+        sections.append(tasks)
+    except Exception as e:
+        sections.append(f"Error: {e}")
+
+    # 3. Obsidian Note
+    sections.append("\n## Daily Note (Obsidian)")
+    try:
+        note = read_note(date) if date != datetime.now().strftime("%Y-%m-%d") else read_today_note()
+        if "No note for" not in note:
+            sections.append(note)
+        else:
+            sections.append("No note for this day")
+    except Exception as e:
+        sections.append(f"Error: {e}")
+
+    # 4. Health Metrics
+    sections.append("\n## Health Metrics (Grafana)")
+    try:
+        health = get_health_metrics()
+        sections.append(health)
+    except Exception as e:
+        sections.append(f"Error: {e}")
+
+    # 5. Context (experiments, patterns)
+    sections.append("\n## Active Experiments")
+    try:
+        experiments = get_active_experiments()
+        sections.append(experiments)
+    except Exception as e:
+        sections.append(f"Error: {e}")
+
+    return "\n".join(sections)
+
+
+@mcp.tool()
+def save_daily_summary(date: str, summary: str) -> str:
+    """Save generated daily summary to file.
+
+    Args:
+        date: Date in YYYY-MM-DD format
+        summary: The summary text to save
+    """
+    SUMMARIES_DIR.mkdir(parents=True, exist_ok=True)
+    summary_path = SUMMARIES_DIR / f"{date}.md"
+
+    content = f"""---
+date: {date}
+type: daily-summary
+---
+
+{summary}
+"""
+    summary_path.write_text(content)
+    return f"✅ Summary saved to {summary_path}"
 
 
 if __name__ == "__main__":

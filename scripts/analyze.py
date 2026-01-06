@@ -109,7 +109,7 @@ def run_deep_analysis(target_date: str):
     print("🧠 Claude думает над инсайтами...")
 
     result = subprocess.run(
-        ["/Users/sh/.claude/local/claude", "-p", "--allowedTools", ""],
+        ["claude", "-p", "--allowedTools", ""],
         input=full_prompt,
         capture_output=True,
         text=True

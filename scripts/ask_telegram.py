@@ -151,7 +151,7 @@ def analyze_user_reply(reply: str, date_str: str) -> dict:
 
     try:
         result = subprocess.run(
-            ["/Users/sh/.claude/local/claude", "-p", "--allowedTools", ""],
+            ["claude", "-p", "--allowedTools", ""],
             input=prompt,
             capture_output=True,
             text=True,
